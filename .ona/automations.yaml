@@ -2,7 +2,9 @@ tasks:
   installUiDeps:
     name: Install UI dependencies
     description: Install npm dependencies for the Angular UI.
-    command: cd ui && npm ci
+    command: |
+      npm install -g @angular/cli --silent
+      cd ui && npm ci
     triggeredBy:
       - postDevcontainerStart
 
@@ -23,7 +25,7 @@ tasks:
   buildAll:
     name: Build All
     description: Compile backend, edge, and UI (skips tests).
-    command: ./gradlew build buildBackend buildEdge -x test
+    command: ./gradlew build -x test
     triggeredBy:
       - manual
 
@@ -32,7 +34,7 @@ services:
     name: UI Dev Server
     description: Angular dev server for the OpenEMS UI on port 4200.
     commands:
-      start: cd ui && ng serve -c openems-backend --host 0.0.0.0 --disable-host-check
+      start: cd ui && ng serve -c openems-backend-dev --host 0.0.0.0 --disable-host-check
       ready: curl -sf http://localhost:4200 > /dev/null
 
   openemsBackend:
