@@ -1,0 +1,4 @@
+# Cloned OCA/OpenEMS addons — not tracked in this repo.
+# Clone them manually before first run (see tools/gitpod/docker-compose.yml header).
+*
+!.gitignore

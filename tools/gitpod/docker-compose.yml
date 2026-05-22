@@ -1,0 +1,137 @@
+# Docker Compose for running OpenEMS with Odoo 18 as metadata provider.
+#
+# Prerequisites: build the JARs first:
+#   ./gradlew buildBackend buildEdge -x test
+#   cd ui && npm ci && ng build -c openems-backend-dev
+#
+# First run — clone OCA addons (only needed once):
+#   mkdir -p tools/docker/odoo-addons
+#   git clone --depth=1 -b 18.0 https://github.com/OCA/partner-contact.git tools/docker/odoo-addons/oca-partner-contact
+#   git clone --depth=1 -b 18.0 https://github.com/OCA/web.git              tools/docker/odoo-addons/oca-web
+#   git clone --depth=1 -b 18.0 https://github.com/OpenEMS/odoo-openems.git tools/docker/odoo-addons/odoo-openems
+#
+# Usage:
+#   docker compose -f tools/gitpod/docker-compose.yml up --build
+#
+# Ports:
+#   4200  - OpenEMS UI (nginx)
+#   8069  - Odoo 18  (login: admin / admin)
+#   8079  - Backend Apache Felix Web Console
+#   8080  - Edge Apache Felix Web Console
+#   8081  - Backend Edge-Websocket
+#   8082  - Backend UI-Websocket
+#   8084  - Edge JSON/REST API
+#   8085  - Edge JSON/Websocket API
+
+services:
+
+  # ── Database ────────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:15-alpine
+    container_name: openems-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: odoo
+      POSTGRES_PASSWORD: odoo
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U odoo"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ── Odoo 18 ─────────────────────────────────────────────────────────────────
+  odoo:
+    image: odoo:18.0
+    container_name: openems-odoo
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      HOST: postgres
+      USER: odoo
+      PASSWORD: odoo
+    volumes:
+      - odoo-data:/var/lib/odoo
+      - ../docker/odoo-addons/odoo-openems/openems:/mnt/extra-addons/openems
+      - ../docker/odoo-addons/oca-web/web_m2x_options:/mnt/extra-addons/web_m2x_options
+      - ../docker/odoo-addons/oca-partner-contact/partner_firstname:/mnt/extra-addons/partner_firstname
+    ports:
+      - "8069:8069"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8069/web/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  # ── OpenEMS Backend ──────────────────────────────────────────────────────────
+  openems-backend:
+    build:
+      context: ../../
+      dockerfile: tools/gitpod/openems-backend/Dockerfile
+    container_name: openems-backend
+    restart: unless-stopped
+    depends_on:
+      odoo:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ../docker/openems-backend/config.d:/opt/openems-backend/docker-config.d:ro
+    environment:
+      FELIX_CM_DIR: /opt/openems-backend/docker-config.d
+    ports:
+      - "8079:8079"
+      - "8081:8081"
+      - "8082:8082"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8082 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 45s
+
+  # ── OpenEMS Edge ─────────────────────────────────────────────────────────────
+  openems-edge:
+    image: eclipse-temurin:21-jre-jammy
+    container_name: openems-edge
+    restart: unless-stopped
+    working_dir: /opt/openems-edge
+    depends_on:
+      openems-backend:
+        condition: service_healthy
+    volumes:
+      - ../../build/openems-edge.jar:/opt/openems-edge/openems-edge.jar:ro
+      - ../gitpod/openems-edge/config.d:/opt/openems-edge/config.d:ro
+      - openems-edge-data:/opt/openems-edge/data
+    command: >
+      java
+      -Dfelix.cm.dir=/opt/openems-edge/config.d
+      -Dopenems.data.dir=/opt/openems-edge/data
+      -jar openems-edge.jar
+    ports:
+      - "8080:8080"
+      - "8084:8084"
+      - "8085:8085"
+
+  # ── OpenEMS UI ───────────────────────────────────────────────────────────────
+  openems-ui:
+    build:
+      context: ../../
+      dockerfile: tools/gitpod/openems-ui/Dockerfile
+    container_name: openems-ui
+    restart: unless-stopped
+    depends_on:
+      openems-backend:
+        condition: service_healthy
+    ports:
+      - "4200:80"
+
+volumes:
+  postgres-data:
+  odoo-data:
+  openems-edge-data:
